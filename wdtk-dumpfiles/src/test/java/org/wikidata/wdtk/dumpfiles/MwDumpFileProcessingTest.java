@@ -24,6 +24,7 @@ import static org.junit.Assert.assertEquals;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -31,6 +32,8 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import javax.xml.stream.XMLInputFactory;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -335,6 +338,29 @@ public class MwDumpFileProcessingTest {
 				System.setProperty("jdk.xml.totalEntitySizeLimit", previousLimit);
 			}
 		}
+	}
+
+	/**
+	 * Parsers that do not know the JDK-specific entity limit properties throw
+	 * IllegalArgumentException from setProperty. The processor must keep such
+	 * parsers usable with their default limits.
+	 */
+	@Test
+	public void testUnsupportedSecurityLimitPropertiesKeepDefaults()
+			throws Exception {
+		XMLInputFactory xmlFactory = Mockito.mock(XMLInputFactory.class);
+		Mockito.doThrow(new IllegalArgumentException("unsupported"))
+				.when(xmlFactory).setProperty(Mockito.anyString(), Mockito.any());
+
+		Method method = MwRevisionDumpFileProcessor.class.getDeclaredMethod(
+				"disableSecurityLimits", XMLInputFactory.class);
+		method.setAccessible(true);
+		method.invoke(null, xmlFactory);
+
+		Mockito.verify(xmlFactory).setProperty("jdk.xml.totalEntitySizeLimit",
+				"0");
+		Mockito.verify(xmlFactory).setProperty("jdk.xml.entityExpansionLimit",
+				"0");
 	}
 
 	private void setLocalDumpFile(String dateStamp,
