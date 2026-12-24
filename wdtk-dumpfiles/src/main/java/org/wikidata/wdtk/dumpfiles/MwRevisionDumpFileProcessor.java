@@ -118,10 +118,36 @@ public class MwRevisionDumpFileProcessor implements MwDumpFileProcessor {
 	 */
 	public MwRevisionDumpFileProcessor(MwRevisionProcessor mwRevisionProcessor) {
 		this.xmlFactory = XMLInputFactory.newInstance();
+		disableSecurityLimits(this.xmlFactory);
 		this.namespaces = new HashMap<>();
 		this.mwRevision = new MwRevisionImpl();
 		this.mwRevisionProcessor = mwRevisionProcessor;
 		reset();
+	}
+
+	/**
+	 * Lifts the JAXP limits on the accumulated size of entities and on the
+	 * number of entity expansions of the given XML input factory. Large
+	 * MediaWiki revision dumps can exceed the default limit of 50,000,000
+	 * accumulated entity characters, for example through many {@code &amp;}
+	 * references in page texts, which makes the parser fail with an
+	 * {@code XMLStreamException} (JAXP00010004). Wikimedia dumps are trusted
+	 * input and use no custom DTD entities. Parsers that do not support the
+	 * JDK-specific properties keep their defaults.
+	 * 
+	 * @param xmlFactory
+	 *            the factory to configure
+	 */
+	private static void disableSecurityLimits(XMLInputFactory xmlFactory) {
+		for (String property : new String[] { "jdk.xml.totalEntitySizeLimit",
+				"jdk.xml.entityExpansionLimit" }) {
+			try {
+				xmlFactory.setProperty(property, "0");
+			} catch (IllegalArgumentException e) {
+				logger.debug("XMLInputFactory does not support property "
+						+ property + "; keeping its default limit");
+			}
+		}
 	}
 
 	/**

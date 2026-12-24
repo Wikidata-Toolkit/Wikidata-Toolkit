@@ -22,13 +22,18 @@ package org.wikidata.wdtk.dumpfiles;
 
 import static org.junit.Assert.assertEquals;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import javax.xml.stream.XMLInputFactory;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -290,6 +295,72 @@ public class MwDumpFileProcessingTest {
 
 		assertEqualRevisionLists(revisionsAll, tmrpAll.revisions,
 				"all-incomplete");
+	}
+
+	/**
+	 * Large MediaWiki dumps can exceed the default limit of 50,000,000
+	 * accumulated entity characters (JAXP00010004) when their page texts
+	 * contain many predefined entity references. The processor must lift
+	 * that limit for its parser. The limit is lowered here with the JAXP
+	 * system property so the test does not need a dump of several MB.
+	 */
+	@Test
+	public void testLargeAccumulatedEntitySizeIsNotRejected() throws IOException {
+		String previousLimit = System.getProperty("jdk.xml.totalEntitySizeLimit");
+		System.setProperty("jdk.xml.totalEntitySizeLimit", "1000");
+		try {
+			StringBuilder xml = new StringBuilder();
+			xml.append("<mediawiki xmlns=\"http://www.mediawiki.org/xml/export-0.8/\">");
+			xml.append("<page><title>Q1</title><ns>0</ns><id>32</id><revision><id>4</id>");
+			xml.append("<timestamp>2014-02-19T23:34:14Z</timestamp>");
+			xml.append("<contributor><ip>127.0.0.4</ip></contributor>");
+			xml.append("<comment>Test comment 4</comment><model>wikibase-item</model>");
+			xml.append("<format>application/json</format><text>");
+			for (int i = 0; i < 2000; i++) {
+				xml.append("&amp;");
+			}
+			xml.append("</text></revision></page></mediawiki>");
+
+			MwDumpFile mockDumpFile = Mockito.mock(WmfLocalDumpFile.class);
+			TestMwRevisionProcessor tmrpAll = new TestMwRevisionProcessor();
+			MwRevisionDumpFileProcessor mwdfp = new MwRevisionDumpFileProcessor(
+					tmrpAll);
+			mwdfp.processDumpFileContents(new ByteArrayInputStream(
+					xml.toString().getBytes(StandardCharsets.UTF_8)), mockDumpFile);
+
+			assertEquals("revision count", 1, tmrpAll.revisions.size());
+			assertEquals("accumulated entity text", 2000,
+					tmrpAll.revisions.get(0).getText().length());
+		} finally {
+			if (previousLimit == null) {
+				System.clearProperty("jdk.xml.totalEntitySizeLimit");
+			} else {
+				System.setProperty("jdk.xml.totalEntitySizeLimit", previousLimit);
+			}
+		}
+	}
+
+	/**
+	 * Parsers that do not know the JDK-specific entity limit properties throw
+	 * IllegalArgumentException from setProperty. The processor must keep such
+	 * parsers usable with their default limits.
+	 */
+	@Test
+	public void testUnsupportedSecurityLimitPropertiesKeepDefaults()
+			throws Exception {
+		XMLInputFactory xmlFactory = Mockito.mock(XMLInputFactory.class);
+		Mockito.doThrow(new IllegalArgumentException("unsupported"))
+				.when(xmlFactory).setProperty(Mockito.anyString(), Mockito.any());
+
+		Method method = MwRevisionDumpFileProcessor.class.getDeclaredMethod(
+				"disableSecurityLimits", XMLInputFactory.class);
+		method.setAccessible(true);
+		method.invoke(null, xmlFactory);
+
+		Mockito.verify(xmlFactory).setProperty("jdk.xml.totalEntitySizeLimit",
+				"0");
+		Mockito.verify(xmlFactory).setProperty("jdk.xml.entityExpansionLimit",
+				"0");
 	}
 
 	private void setLocalDumpFile(String dateStamp,
